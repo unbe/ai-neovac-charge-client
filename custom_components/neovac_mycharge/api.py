@@ -798,7 +798,7 @@ class NeoVacAsyncClient:
                         "target": "JoinConnectorAsync",
                         "arguments": [int(cp_id)],
                     }
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         "SignalR hub '%s': Subscribing to station %d via JoinConnectorAsync",
                         hub_name,
                         cp_id,
@@ -813,7 +813,7 @@ class NeoVacAsyncClient:
                 for site in (sites or []):
                     site_id = site.get("siteId") or site.get("id")
                     if site_id:
-                        _LOGGER.info(
+                        _LOGGER.debug(
                             "SignalR hub '%s': Subscribing to site '%s' via JoinChargePointSiteAsync",
                             hub_name,
                             site_id,
@@ -830,7 +830,7 @@ class NeoVacAsyncClient:
                         serial = cp.get("serialNumber")
                         conn_num = int(cp.get("connectorNumber", 1) or 1)
                         if site_id and serial:
-                            _LOGGER.info(
+                            _LOGGER.debug(
                                 "SignalR hub '%s': Subscribing to connector on site '%s', serial '%s', connector %d via JoinConnectorAsync",
                                 hub_name,
                                 site_id,
@@ -926,7 +926,7 @@ class NeoVacAsyncClient:
                         if msg_type == 1:  # Invocation
                             target = payload.get("target", "")
                             args = payload.get("arguments", [])
-                            _LOGGER.info(
+                            _LOGGER.debug(
                                 "SignalR hub '%s' received invocation: target='%s', arguments=%s",
                                 hub_name,
                                 target,

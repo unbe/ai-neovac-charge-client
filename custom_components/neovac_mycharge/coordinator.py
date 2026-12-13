@@ -483,7 +483,7 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             # Handle account-level push events that are not bound to a specific charge point
             if target == "UpdateRfid":
-                _LOGGER.info("Received UpdateRfid SignalR event, refreshing registered RFID badges")
+                _LOGGER.debug("Received UpdateRfid SignalR event, refreshing registered RFID badges")
                 # If server passed the updated list directly in arguments, apply it immediately
                 if arguments and isinstance(arguments[0], list):
                     self.data["rfids"] = arguments[0]
@@ -503,7 +503,7 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
 
             if target == "UpdateUserNotificationSettings":
-                _LOGGER.info("Received UpdateUserNotificationSettings SignalR event, refreshing notification settings")
+                _LOGGER.debug("Received UpdateUserNotificationSettings SignalR event, refreshing notification settings")
                 if arguments and isinstance(arguments[0], dict):
                     self.data["notification_settings"] = {
                         **(self.data.get("notification_settings") or {}),
@@ -526,7 +526,7 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "SiteNameChanged",
                 "SitesChanged",
             ):
-                _LOGGER.info("Received %s SignalR event, requesting coordinator refresh", target)
+                _LOGGER.debug("Received %s SignalR event, requesting coordinator refresh", target)
                 if target == "UserDefinedNameChanged" and arguments and isinstance(arguments[0], dict):
                     arg = arguments[0]
                     raw_id = _get_ci(arg, "chargePointId", "id")
@@ -573,7 +573,7 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             cb_info["isOnline"] = bool(is_online)
                         conn_id = item.get("connectorId")
                         new_st = _extract_station_status(item)
-                        _LOGGER.info(
+                        _LOGGER.debug(
                             "SignalR '%s' for station %s (connectorId=%s, serial=%s): status='%s' (prev_status='%s', prev_connectorZero='%s')",
                             target,
                             target_cp_id,
@@ -696,7 +696,7 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if pos:
                     cp_info["position"] = str(pos)
 
-                _LOGGER.info(
+                _LOGGER.debug(
                     "SignalR '%s' for station %s (connectorId=%s): status='%s' (prev_status='%s', prev_connectorZero='%s')",
                     target,
                     cp_id,
