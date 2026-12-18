@@ -173,26 +173,6 @@ def _get_signalr_hub_attrs(
     }
 
 
-def _get_last_transaction_update(
-    coord: NeoVacDataUpdateCoordinator, b: dict[str, Any]
-) -> str | None:
-    """Returns the ISO timestamp of the latest live transaction SignalR update."""
-    if not hasattr(coord, "get_signalr_streams"):
-        return None
-    cp_id = _bundle_cp_id(b)
-    candidates: list[datetime] = []
-    for hub_name, target in (
-        (HUB_EVENTS, "ReceiveConnectorTransactionUpdate"),
-        (HUB_CONNECTOR, "OnTransactionReport"),
-    ):
-        streams = coord.get_signalr_streams(hub_name, cp_id=cp_id)
-        if isinstance(streams, dict):
-            ts = streams.get(target)
-            if isinstance(ts, datetime):
-                candidates.append(ts)
-    return max(candidates).isoformat() if candidates else None
-
-
 def _calculate_session_energy(
     coord: NeoVacDataUpdateCoordinator, b: dict[str, Any]
 ) -> float:
@@ -440,9 +420,6 @@ SENSOR_DESCRIPTIONS: tuple[NeoVacSensorEntityDescription, ...] = (
             if canonical_status(b.get("info", {}).get("status")) == STATUS_CHARGING
             else 0.0
         ),
-        attr_fn=lambda coord, b: {
-            "last_transaction_update": _get_last_transaction_update(coord, b),
-        },
     ),
     NeoVacSensorEntityDescription(
         key="max_power",
@@ -474,7 +451,6 @@ SENSOR_DESCRIPTIONS: tuple[NeoVacSensorEntityDescription, ...] = (
                 b.get("live_transaction", {}), "transactionId"
             ),
             "rfid_tag": _get_ci(b.get("live_transaction", {}), "rfidTag"),
-            "last_transaction_update": _get_last_transaction_update(coord, b),
         },
     ),
     NeoVacSensorEntityDescription(

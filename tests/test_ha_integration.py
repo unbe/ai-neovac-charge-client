@@ -2150,12 +2150,6 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
             "ReceiveConnectorTransactionUpdate",
             events_sensor.extra_state_attributes["streams"],
         )
-        self.assertIsNotNone(
-            session_energy_sensor.extra_state_attributes["last_transaction_update"]
-        )
-        self.assertIsNotNone(
-            power_sensor.extra_state_attributes["last_transaction_update"]
-        )
 
         # Simulate OnTransactionReport on connector hub
         await coord.async_handle_signalr_event(
