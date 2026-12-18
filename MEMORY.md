@@ -269,7 +269,7 @@ Alongside `neovac_client.py`, the repository provides a HACS-compatible Home Ass
     - `charging_paused_ev` (`SuspendedEV`), `charging_paused_evse` (`SuspendedEVSE`), `charging_resumed`
     - `price_updated`, `settings_changed`, `error`
 - **Platforms**:
-  - `sensor.py`: 20 sensors per station (Status, Connector Status, Charging Power, Max Power, Session Energy, Session Cost, Session Duration, Active Transaction ID, Active RFID Badge, Electricity Tariff, 30-Day Energy/Cost/Sessions, Last Session Energy/Cost/End, Monthly Analytics Energy, Registered RFID Badges, Latest Invoice, Guest Invitations).
+  - `sensor.py`: 22 sensors per station (Status, Connector Status, Charging Power, Max Power, Session Energy, Session Cost, Session Duration, Active Transaction ID, Active RFID Badge, Electricity Tariff, 30-Day Energy/Cost/Sessions, Last Session Energy/Cost/End, Monthly Analytics Energy, Registered RFID Badges, Latest Invoice, Guest Invitations, SignalR Events Hub Last Update, SignalR Connector Hub Last Update).
     - **Strict Data Integrity & Zero Editorial Modification Policy**:
       - **Zero Fake / Editorial Data**: Never fabricate, estimate, or synthesize data that is not provided by the API backend. It is always better to display no data (`None`) than fake data.
       - **Strict Active vs Completed Session Separation**: Active session sensors (`session_energy`, `session_cost`, `session_duration`, `active_rfid_badge`, `active_transaction_id`) read strictly from the active session (`live_transaction`). They never fall back to, pull from, or mix with historical/last session records (`report`).

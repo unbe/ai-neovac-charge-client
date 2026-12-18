@@ -104,6 +104,71 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.selected_rfid_tags: dict[int, str | None] = {}
         self._live_transactions: dict[int, dict[str, Any]] = {}
         self._sites: list[dict[str, Any]] = []
+        self._signalr_hub_updates: dict[str, datetime] = {}
+        self._signalr_stream_updates: dict[str, dict[str, datetime]] = {}
+        self._station_signalr_updates: dict[int, dict[str, dict[str, datetime]]] = {}
+
+    @staticmethod
+    def _infer_signalr_hub(target: str) -> str:
+        """Infers the SignalR hub name from the event target when not explicitly provided."""
+        if target in (
+            "OnTransactionReport",
+            "StartTransactionNotification",
+            "StopTransactionNotification",
+        ):
+            return HUB_CONNECTOR
+        return HUB_EVENTS
+
+    def _record_signalr_update(
+        self,
+        hub_name: str,
+        target: str,
+        cp_id: int | None = None,
+        timestamp: datetime | None = None,
+    ) -> None:
+        """Records the last-received UTC timestamp for a SignalR hub and stream target."""
+        now = timestamp or datetime.now(timezone.utc)
+        self._signalr_hub_updates[hub_name] = now
+        if target:
+            self._signalr_stream_updates.setdefault(hub_name, {})[target] = now
+            if cp_id is not None:
+                self._station_signalr_updates.setdefault(cp_id, {}).setdefault(
+                    hub_name, {}
+                )[target] = now
+                if self.data:
+                    cp_bundle = self.data.get("charge_points", {}).get(cp_id)
+                    if isinstance(cp_bundle, dict):
+                        cp_bundle["signalr_updates"] = {
+                            h: {s: ts.isoformat() for s, ts in streams.items()}
+                            for h, streams in self._station_signalr_updates[cp_id].items()
+                        }
+        if self.data:
+            self.data["signalr_updates"] = {
+                "hubs": {h: ts.isoformat() for h, ts in self._signalr_hub_updates.items()},
+                "streams": {
+                    h: {s: ts.isoformat() for s, ts in streams.items()}
+                    for h, streams in self._signalr_stream_updates.items()
+                },
+            }
+
+    def get_signalr_hub_last_update(
+        self, hub_name: str, cp_id: int | None = None
+    ) -> datetime | None:
+        """Returns the latest UTC timestamp for a SignalR hub (station-scoped if available)."""
+        if cp_id is not None:
+            station_streams = self._station_signalr_updates.get(cp_id, {}).get(hub_name)
+            if station_streams:
+                return max(station_streams.values())
+        return self._signalr_hub_updates.get(hub_name)
+
+    def get_signalr_streams(
+        self, hub_name: str, cp_id: int | None = None
+    ) -> dict[str, datetime]:
+        """Returns a mapping of SignalR stream target names to their latest UTC timestamps."""
+        merged = dict(self._signalr_stream_updates.get(hub_name, {}))
+        if cp_id is not None:
+            merged.update(self._station_signalr_updates.get(cp_id, {}).get(hub_name, {}))
+        return merged
 
     @callback
     def _set_poll_interval(self, seconds: int) -> None:
@@ -318,6 +383,10 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "pricing": pricing,
                     "guest_invitations": invitations,
                     "last_event": existing_cp.get("last_event"),
+                    "signalr_updates": {
+                        h: {s: ts.isoformat() for s, ts in streams.items()}
+                        for h, streams in self._station_signalr_updates.get(cp_id, {}).items()
+                    },
                 }
 
         # Store latest sites and ensure background SignalR WebSocket tasks are running
@@ -332,6 +401,13 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "rfids": rfids,
             "invoices": invoices,
             "notification_settings": notification_settings,
+            "signalr_updates": {
+                "hubs": {h: ts.isoformat() for h, ts in self._signalr_hub_updates.items()},
+                "streams": {
+                    h: {s: ts.isoformat() for s, ts in streams.items()}
+                    for h, streams in self._signalr_stream_updates.items()
+                },
+            },
         }
 
     # -------------------------------------------------------------------------
@@ -394,13 +470,16 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.hass.async_create_task(self.async_request_refresh())
             was_connected_before = True
 
+        async def _on_event(target: str, arguments: list[Any]) -> None:
+            await self.async_handle_signalr_event(target, arguments, hub_name=hub_name)
+
         while not self._stop_event.is_set():
             connected_at = time.monotonic()
             current_sites = self._sites or (self.data.get("user_info", {}).get("sites", []) if self.data else [])
             try:
                 await self.client.async_stream_signalr_hub(
                     hub_name=hub_name,
-                    event_callback=self.async_handle_signalr_event,
+                    event_callback=_on_event,
                     charge_point_ids=charge_point_ids,
                     sites=current_sites,
                     stop_event=self._stop_event,
@@ -474,11 +553,18 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 backoff = min(backoff * 2.0, max_backoff)
 
     async def async_handle_signalr_event(
-        self, target: str, arguments: list[Any]
+        self,
+        target: str,
+        arguments: list[Any],
+        hub_name: str | None = None,
     ) -> None:
         """Processes incoming real-time SignalR invocation messages."""
         if not self.data:
             return
+
+        resolved_hub = hub_name or self._infer_signalr_hub(target)
+        now = datetime.now(timezone.utc)
+        self._record_signalr_update(resolved_hub, target, timestamp=now)
 
         try:
             # Handle account-level push events that are not bound to a specific charge point
@@ -567,6 +653,9 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         target_cp_id = next(iter(charge_points.keys()))
 
                     if target_cp_id and target_cp_id in charge_points:
+                        self._record_signalr_update(
+                            resolved_hub, target, cp_id=target_cp_id, timestamp=now
+                        )
                         cb_info = charge_points[target_cp_id]["info"]
                         is_online = item.get("isOnline")
                         if is_online is not None:
@@ -614,8 +703,10 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cp_id = next(iter(charge_points.keys()))
 
             if cp_id is None or cp_id not in charge_points:
+                self.async_set_updated_data(self.data)
                 return
 
+            self._record_signalr_update(resolved_hub, target, cp_id=cp_id, timestamp=now)
             cp_bundle = charge_points[cp_id]
             cp_info = cp_bundle["info"]
 

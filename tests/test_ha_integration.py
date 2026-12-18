@@ -783,7 +783,7 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
                 for ev_ent in events:
                     await ev_ent.async_added_to_hass()
 
-                self.assertEqual(len(sensors), 20)
+                self.assertEqual(len(sensors), 22)
                 self.assertEqual(len(binary_sensors), 5)
                 self.assertEqual(len(switches), 4)
                 self.assertEqual(len(selects), 1)
@@ -2060,6 +2060,115 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
 
         # Verify interval was adjusted to 59s after drop and then 900s on reconnect
         self.assertEqual(attempt, 2)
+
+    async def test_signalr_stream_last_update_indication(self) -> None:
+        """Verify SignalR hub and per-stream last-update timestamps are tracked and exposed."""
+        _install_ha_stubs()
+        from unittest.mock import AsyncMock, MagicMock
+        from custom_components.neovac_mycharge import const, coordinator, sensor
+
+        hass = sys.modules["homeassistant.core"].HomeAssistant()
+        entry = sys.modules["homeassistant.config_entries"].ConfigEntry(
+            data={"refresh_token": "tok", const.CONF_ENABLE_WEBSOCKET: False},
+            options={},
+        )
+
+        client = MagicMock()
+        client.async_get_user_info = AsyncMock(
+            return_value={
+                "accountId": "TEST_ACC",
+                "sites": [
+                    {
+                        "siteId": "SITE-1",
+                        "siteName": "Home",
+                        "userChargePoints": [
+                            {
+                                "chargePointId": 1001,
+                                "serialNumber": "SN-TEST-01",
+                                "status": "Available",
+                                "connectorNumber": 1,
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        client.async_list_rfids = AsyncMock(return_value=[])
+        client.async_list_invoices = AsyncMock(return_value=[])
+        client.async_get_notification_settings = AsyncMock(return_value={})
+        client.async_get_charge_report = AsyncMock(return_value={"chargeReport": []})
+        client.async_get_analytics = AsyncMock(return_value={"energy": []})
+        client.async_get_pricing = AsyncMock(return_value={"pricePerkWh": 0.25})
+        client.async_get_guest_invitations = AsyncMock(return_value=[])
+
+        coord = coordinator.NeoVacDataUpdateCoordinator(hass, entry, client)
+        await coord.async_config_entry_first_refresh()
+        hass.data[const.DOMAIN] = {entry.entry_id: coord}
+
+        sensors: list[Any] = []
+        await sensor.async_setup_entry(hass, entry, sensors.extend)
+        sensor_by_key = {s.entity_description.key: s for s in sensors}
+
+        events_sensor = sensor_by_key["signalr_events_last_update"]
+        connector_sensor = sensor_by_key["signalr_connector_last_update"]
+        session_energy_sensor = sensor_by_key["session_energy"]
+        power_sensor = sensor_by_key["charging_power"]
+
+        self.assertIsNone(events_sensor.native_value)
+        self.assertIsNone(connector_sensor.native_value)
+        self.assertEqual(events_sensor.extra_state_attributes["streams"], {})
+
+        # Simulate ReceiveChargePointSiteStatusUpdate on events hub
+        await coord.async_handle_signalr_event(
+            "ReceiveChargePointSiteStatusUpdate",
+            [{"chargePointSerialNo": "SN-TEST-01", "status": "Charging", "connectorId": 1}],
+            hub_name=const.HUB_EVENTS,
+        )
+        self.assertIsNotNone(events_sensor.native_value)
+        self.assertIn(
+            "ReceiveChargePointSiteStatusUpdate",
+            events_sensor.extra_state_attributes["streams"],
+        )
+        self.assertIsNone(connector_sensor.native_value)
+
+        # Simulate ReceiveConnectorTransactionUpdate on events hub (matching serial only, no chargePointId)
+        await coord.async_handle_signalr_event(
+            "ReceiveConnectorTransactionUpdate",
+            [
+                {
+                    "chargePointSerialNumber": "SN-TEST-01",
+                    "accumulatedEnergyKwH": 2.182,
+                    "currentPowerKw": 4.485,
+                    "transactionId": 999,
+                }
+            ],
+            hub_name=const.HUB_EVENTS,
+        )
+        self.assertEqual(session_energy_sensor.native_value, 2.182)
+        self.assertEqual(power_sensor.native_value, 4.485)
+        self.assertIn(
+            "ReceiveConnectorTransactionUpdate",
+            events_sensor.extra_state_attributes["streams"],
+        )
+        self.assertIsNotNone(
+            session_energy_sensor.extra_state_attributes["last_transaction_update"]
+        )
+        self.assertIsNotNone(
+            power_sensor.extra_state_attributes["last_transaction_update"]
+        )
+
+        # Simulate OnTransactionReport on connector hub
+        await coord.async_handle_signalr_event(
+            "OnTransactionReport",
+            [{"chargePointId": 1001, "currentPowerKw": 7.2, "accumulatedEnergyKwH": 3.5}],
+            hub_name=const.HUB_CONNECTOR,
+        )
+        self.assertIsNotNone(connector_sensor.native_value)
+        self.assertIn(
+            "OnTransactionReport",
+            connector_sensor.extra_state_attributes["streams"],
+        )
+        self.assertEqual(session_energy_sensor.native_value, 3.5)
 
 
 if __name__ == "__main__":

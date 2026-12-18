@@ -23,6 +23,8 @@ from homeassistant.util import dt as dt_util
 from .const import (
     ALL_STATION_STATUSES,
     DOMAIN,
+    HUB_CONNECTOR,
+    HUB_EVENTS,
     STATUS_CHARGING,
     STATUS_UNKNOWN,
     canonical_status,
@@ -122,6 +124,73 @@ def _get_last_session(report: dict[str, Any]) -> dict[str, Any]:
         reverse=True,
     )
     return sorted_sessions[0] if sorted_sessions else {}
+
+
+def _bundle_cp_id(b: dict[str, Any]) -> int | None:
+    """Extracts the integer chargePointId from a station bundle if present."""
+    raw_id = _get_ci(b.get("info", {}), "chargePointId")
+    if raw_id is None:
+        return None
+    try:
+        return int(raw_id)
+    except (ValueError, TypeError):
+        return None
+
+
+def _get_signalr_hub_last_update(
+    coord: NeoVacDataUpdateCoordinator, b: dict[str, Any], hub_name: str
+) -> datetime | None:
+    """Returns the latest SignalR update timestamp for a given hub."""
+    if not hasattr(coord, "get_signalr_hub_last_update"):
+        return None
+    ts = coord.get_signalr_hub_last_update(hub_name, cp_id=_bundle_cp_id(b))
+    return ts if isinstance(ts, datetime) else None
+
+
+def _get_signalr_hub_attrs(
+    coord: NeoVacDataUpdateCoordinator, b: dict[str, Any], hub_name: str
+) -> dict[str, Any]:
+    """Returns connection status and per-stream ISO timestamps for a SignalR hub."""
+    raw_streams = (
+        coord.get_signalr_streams(hub_name, cp_id=_bundle_cp_id(b))
+        if hasattr(coord, "get_signalr_streams")
+        else {}
+    )
+    streams = (
+        {
+            stream: ts.isoformat()
+            for stream, ts in sorted(raw_streams.items())
+            if isinstance(ts, datetime)
+        }
+        if isinstance(raw_streams, dict)
+        else {}
+    )
+    connected_hubs = getattr(coord, "_connected_hubs", set())
+    connected = isinstance(connected_hubs, set) and hub_name in connected_hubs
+    return {
+        "connected": connected,
+        "streams": streams,
+    }
+
+
+def _get_last_transaction_update(
+    coord: NeoVacDataUpdateCoordinator, b: dict[str, Any]
+) -> str | None:
+    """Returns the ISO timestamp of the latest live transaction SignalR update."""
+    if not hasattr(coord, "get_signalr_streams"):
+        return None
+    cp_id = _bundle_cp_id(b)
+    candidates: list[datetime] = []
+    for hub_name, target in (
+        (HUB_EVENTS, "ReceiveConnectorTransactionUpdate"),
+        (HUB_CONNECTOR, "OnTransactionReport"),
+    ):
+        streams = coord.get_signalr_streams(hub_name, cp_id=cp_id)
+        if isinstance(streams, dict):
+            ts = streams.get(target)
+            if isinstance(ts, datetime):
+                candidates.append(ts)
+    return max(candidates).isoformat() if candidates else None
 
 
 def _calculate_session_energy(
@@ -371,6 +440,9 @@ SENSOR_DESCRIPTIONS: tuple[NeoVacSensorEntityDescription, ...] = (
             if canonical_status(b.get("info", {}).get("status")) == STATUS_CHARGING
             else 0.0
         ),
+        attr_fn=lambda coord, b: {
+            "last_transaction_update": _get_last_transaction_update(coord, b),
+        },
     ),
     NeoVacSensorEntityDescription(
         key="max_power",
@@ -402,6 +474,7 @@ SENSOR_DESCRIPTIONS: tuple[NeoVacSensorEntityDescription, ...] = (
                 b.get("live_transaction", {}), "transactionId"
             ),
             "rfid_tag": _get_ci(b.get("live_transaction", {}), "rfidTag"),
+            "last_transaction_update": _get_last_transaction_update(coord, b),
         },
     ),
     NeoVacSensorEntityDescription(
@@ -764,6 +837,30 @@ SENSOR_DESCRIPTIONS: tuple[NeoVacSensorEntityDescription, ...] = (
         attr_fn=lambda coord, b: {
             "invitations": b.get("guest_invitations") or [],
         },
+    ),
+    NeoVacSensorEntityDescription(
+        key="signalr_events_last_update",
+        translation_key="signalr_events_last_update",
+        name="SignalR Events Hub Last Update",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:lan-connect",
+        value_fn=lambda coord, b: _get_signalr_hub_last_update(
+            coord, b, HUB_EVENTS
+        ),
+        attr_fn=lambda coord, b: _get_signalr_hub_attrs(coord, b, HUB_EVENTS),
+    ),
+    NeoVacSensorEntityDescription(
+        key="signalr_connector_last_update",
+        translation_key="signalr_connector_last_update",
+        name="SignalR Connector Hub Last Update",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:lan-connect",
+        value_fn=lambda coord, b: _get_signalr_hub_last_update(
+            coord, b, HUB_CONNECTOR
+        ),
+        attr_fn=lambda coord, b: _get_signalr_hub_attrs(coord, b, HUB_CONNECTOR),
     ),
 )
 
