@@ -42,8 +42,15 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry with sensitive identifiers redacted."""
     coordinator: NeoVacDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
+    latest_messages = (
+        coordinator.get_signalr_latest_messages()
+        if hasattr(coordinator, "get_signalr_latest_messages")
+        else {}
+    )
+
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
         "coordinator_data": async_redact_data(coordinator.data or {}, TO_REDACT),
         "websocket_enabled": coordinator.enable_websocket,
+        "signalr_latest_messages": async_redact_data(latest_messages, TO_REDACT),
     }

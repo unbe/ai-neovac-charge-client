@@ -107,6 +107,10 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._signalr_hub_updates: dict[str, datetime] = {}
         self._signalr_stream_updates: dict[str, dict[str, datetime]] = {}
         self._station_signalr_updates: dict[int, dict[str, dict[str, datetime]]] = {}
+        self._signalr_latest_messages: dict[str, dict[str, Any]] = {
+            "hubs": {},
+            "streams": {},
+        }
 
     @staticmethod
     def _infer_signalr_hub(target: str) -> str:
@@ -125,10 +129,22 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         target: str,
         cp_id: int | None = None,
         timestamp: datetime | None = None,
+        arguments: list[Any] | None = None,
     ) -> None:
-        """Records the last-received UTC timestamp for a SignalR hub and stream target."""
+        """Records the last-received UTC timestamp and optional latest payload for a SignalR hub and stream."""
         now = timestamp or datetime.now(timezone.utc)
         self._signalr_hub_updates[hub_name] = now
+        if arguments is not None:
+            msg_entry = {
+                "timestamp": now.isoformat(),
+                "target": target,
+                "arguments": arguments,
+            }
+            self._signalr_latest_messages["hubs"][hub_name] = msg_entry
+            if target:
+                self._signalr_latest_messages["streams"].setdefault(hub_name, {})[
+                    target
+                ] = msg_entry
         if target:
             self._signalr_stream_updates.setdefault(hub_name, {})[target] = now
             if cp_id is not None:
@@ -169,6 +185,16 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if cp_id is not None:
             merged.update(self._station_signalr_updates.get(cp_id, {}).get(hub_name, {}))
         return merged
+
+    def get_signalr_latest_messages(self) -> dict[str, Any]:
+        """Returns the latest SignalR message received per hub and per stream target."""
+        return {
+            "hubs": dict(self._signalr_latest_messages.get("hubs", {})),
+            "streams": {
+                hub: dict(streams)
+                for hub, streams in self._signalr_latest_messages.get("streams", {}).items()
+            },
+        }
 
     @callback
     def _set_poll_interval(self, seconds: int) -> None:
@@ -564,7 +590,9 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         resolved_hub = hub_name or self._infer_signalr_hub(target)
         now = datetime.now(timezone.utc)
-        self._record_signalr_update(resolved_hub, target, timestamp=now)
+        self._record_signalr_update(
+            resolved_hub, target, timestamp=now, arguments=arguments
+        )
 
         try:
             # Handle account-level push events that are not bound to a specific charge point

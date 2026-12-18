@@ -2162,6 +2162,14 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
 
         diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         self.assertIn("signalr_updates", diag["coordinator_data"])
+        self.assertIn("signalr_latest_messages", diag)
+        latest_hubs = diag["signalr_latest_messages"]["hubs"]
+        latest_streams = diag["signalr_latest_messages"]["streams"]
+        self.assertEqual(latest_hubs[const.HUB_EVENTS]["target"], "ReceiveConnectorTransactionUpdate")
+        self.assertEqual(latest_hubs[const.HUB_CONNECTOR]["target"], "OnTransactionReport")
+        self.assertIn("ReceiveChargePointSiteStatusUpdate", latest_streams[const.HUB_EVENTS])
+        self.assertIn("ReceiveConnectorTransactionUpdate", latest_streams[const.HUB_EVENTS])
+        self.assertIn("OnTransactionReport", latest_streams[const.HUB_CONNECTOR])
 
 
 if __name__ == "__main__":
