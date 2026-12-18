@@ -703,7 +703,6 @@ class NeoVacDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cp_id = next(iter(charge_points.keys()))
 
             if cp_id is None or cp_id not in charge_points:
-                self.async_set_updated_data(self.data)
                 return
 
             self._record_signalr_update(resolved_hub, target, cp_id=cp_id, timestamp=now)

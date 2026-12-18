@@ -783,7 +783,7 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
                 for ev_ent in events:
                     await ev_ent.async_added_to_hass()
 
-                self.assertEqual(len(sensors), 22)
+                self.assertEqual(len(sensors), 20)
                 self.assertEqual(len(binary_sensors), 5)
                 self.assertEqual(len(switches), 4)
                 self.assertEqual(len(selects), 1)
@@ -2062,10 +2062,10 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempt, 2)
 
     async def test_signalr_stream_last_update_indication(self) -> None:
-        """Verify SignalR hub and per-stream last-update timestamps are tracked and exposed."""
+        """Verify SignalR hub and per-stream last-update timestamps are tracked in coordinator & diagnostics."""
         _install_ha_stubs()
         from unittest.mock import AsyncMock, MagicMock
-        from custom_components.neovac_mycharge import const, coordinator, sensor
+        from custom_components.neovac_mycharge import const, coordinator, diagnostics, sensor
 
         hass = sys.modules["homeassistant.core"].HomeAssistant()
         entry = sys.modules["homeassistant.config_entries"].ConfigEntry(
@@ -2108,15 +2108,11 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
         sensors: list[Any] = []
         await sensor.async_setup_entry(hass, entry, sensors.extend)
         sensor_by_key = {s.entity_description.key: s for s in sensors}
-
-        events_sensor = sensor_by_key["signalr_events_last_update"]
-        connector_sensor = sensor_by_key["signalr_connector_last_update"]
         session_energy_sensor = sensor_by_key["session_energy"]
         power_sensor = sensor_by_key["charging_power"]
 
-        self.assertIsNone(events_sensor.native_value)
-        self.assertIsNone(connector_sensor.native_value)
-        self.assertEqual(events_sensor.extra_state_attributes["streams"], {})
+        self.assertIsNone(coord.get_signalr_hub_last_update(const.HUB_EVENTS, cp_id=1001))
+        self.assertIsNone(coord.get_signalr_hub_last_update(const.HUB_CONNECTOR, cp_id=1001))
 
         # Simulate ReceiveChargePointSiteStatusUpdate on events hub
         await coord.async_handle_signalr_event(
@@ -2124,12 +2120,12 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
             [{"chargePointSerialNo": "SN-TEST-01", "status": "Charging", "connectorId": 1}],
             hub_name=const.HUB_EVENTS,
         )
-        self.assertIsNotNone(events_sensor.native_value)
+        self.assertIsNotNone(coord.get_signalr_hub_last_update(const.HUB_EVENTS, cp_id=1001))
         self.assertIn(
             "ReceiveChargePointSiteStatusUpdate",
-            events_sensor.extra_state_attributes["streams"],
+            coord.get_signalr_streams(const.HUB_EVENTS, cp_id=1001),
         )
-        self.assertIsNone(connector_sensor.native_value)
+        self.assertIsNone(coord.get_signalr_hub_last_update(const.HUB_CONNECTOR, cp_id=1001))
 
         # Simulate ReceiveConnectorTransactionUpdate on events hub (matching serial only, no chargePointId)
         await coord.async_handle_signalr_event(
@@ -2148,7 +2144,7 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(power_sensor.native_value, 4.485)
         self.assertIn(
             "ReceiveConnectorTransactionUpdate",
-            events_sensor.extra_state_attributes["streams"],
+            coord.data["signalr_updates"]["streams"][const.HUB_EVENTS],
         )
 
         # Simulate OnTransactionReport on connector hub
@@ -2157,12 +2153,15 @@ class TestNeoVacIntegration(unittest.IsolatedAsyncioTestCase):
             [{"chargePointId": 1001, "currentPowerKw": 7.2, "accumulatedEnergyKwH": 3.5}],
             hub_name=const.HUB_CONNECTOR,
         )
-        self.assertIsNotNone(connector_sensor.native_value)
+        self.assertIsNotNone(coord.get_signalr_hub_last_update(const.HUB_CONNECTOR, cp_id=1001))
         self.assertIn(
             "OnTransactionReport",
-            connector_sensor.extra_state_attributes["streams"],
+            coord.data["charge_points"][1001]["signalr_updates"][const.HUB_CONNECTOR],
         )
         self.assertEqual(session_energy_sensor.native_value, 3.5)
+
+        diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        self.assertIn("signalr_updates", diag["coordinator_data"])
 
 
 if __name__ == "__main__":

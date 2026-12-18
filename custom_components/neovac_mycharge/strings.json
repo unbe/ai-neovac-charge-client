@@ -74,9 +74,7 @@
       "monthly_analytics_energy": { "name": "Monthly Analytics Energy" },
       "registered_rfids": { "name": "Registered RFID Badges" },
       "latest_invoice": { "name": "Latest Invoice" },
-      "guest_invitations": { "name": "Guest Invitations" },
-      "signalr_events_last_update": { "name": "SignalR Events Hub Last Update" },
-      "signalr_connector_last_update": { "name": "SignalR Connector Hub Last Update" }
+      "guest_invitations": { "name": "Guest Invitations" }
     },
     "binary_sensor": {
       "online": { "name": "Online" },
